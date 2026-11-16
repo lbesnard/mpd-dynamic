@@ -127,13 +127,14 @@ class MPDProxy(object):
         logging.info(f"Adding {track}")
         self.mpd.add(track.id)
 
+    @auto_retry
     def matching_track(self, track):
         matches = self.mpd.search("title", track.title, "artist", track.artist)
         matches = list(map(Track.from_mpd, matches))
         if matches:
             matches0 = [t for t in matches if t.album == track.album]
             if matches0:
-                maches = matches0
+                matches = matches0
             return random.choice(matches)
 
     @auto_retry
@@ -175,7 +176,7 @@ class SpotifyRecommendations(object):
             if results:
                 break
         if not results:
-            logging.warn(f"No spotify track for {track} (query was: {query})")
+            logging.warning(f"No spotify track for {track} (query was: {query})")
             return
         logging.debug(f"{track} is {results[0]}")
         return results[0]['id']
@@ -223,7 +224,7 @@ class SpotifyRecommendations(object):
                     break
 
         if not selected:
-            logging.warn(f"No local match for recommendations for {tracks}")
+            logging.warning(f"No local match for recommendations for {tracks}")
 
         return selected
 
@@ -272,7 +273,7 @@ def get_probs():
     weight = {"spotify": 2, "lastfm": 1}
     for key in weight:
         if key in config:
-            weight[key] = config[key].get("weight", weight[key])
+            weight[key] = config[key].getfloat("weight", weight[key])
     total = sum(weight.values())
     return {key: val/total for key, val in weight.items()}
 
@@ -289,10 +290,9 @@ def main():
     try:
         while True:
             remaining = lib.count_songs_remaining()
-            if remaining < THRESHOLD:
-                tracks = [lib.currentsong()]
-                if None in tracks:
-                    continue
+            current = lib.currentsong()
+            if remaining < THRESHOLD and current is not None:
+                tracks = [current]
                 extend_by = max(THRESHOLD-remaining, EXTEND_LIMIT)
                 blacklist.reload()
                 selected = []
