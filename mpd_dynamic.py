@@ -1,10 +1,12 @@
 #!/usr/bin/env python
+import argparse
 import mpd
 import spotipy
 import os
 import random
 import re
 import socket
+import sys
 
 import requests
 
@@ -277,9 +279,51 @@ def get_probs():
     total = sum(weight.values())
     return {key: val/total for key, val in weight.items()}
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="mpd-dynamic",
+        description="Auto-extend an MPD playlist using LastFM recommendations.",
+        epilog=f"Most settings (MPD host/port/password, Spotify credentials, "
+               f"LastFM/Spotify weights, playlist threshold, ...) are read from "
+               f"the config file, default: {cfg_file}. See README.md for its format.")
+    parser.add_argument("--config", metavar="PATH", default=cfg_file,
+        help=f"path to config file (default: {cfg_file})")
+    parser.add_argument("--host", help="MPD host, overrides [mpd] host in the config file")
+    parser.add_argument("--port", type=int, help="MPD port, overrides [mpd] port in the config file")
+    return parser.parse_args(argv)
+
+def main(argv=None):
+    global config, THRESHOLD, EXTEND_LIMIT, LOOKUP_WINDOW
+
+    args = parse_args(argv)
+
+    if args.config != cfg_file:
+        config = configparser.ConfigParser()
+        config.read([args.config])
+        if "playlist" in config:
+            THRESHOLD = config["playlist"].getint("threshold", THRESHOLD)
+            EXTEND_LIMIT = config["playlist"].getint("extend", EXTEND_LIMIT)
+        if "spotify" in config:
+            LOOKUP_WINDOW = config["spotify"].getint("limit", LOOKUP_WINDOW)
+
+    if args.host or args.port:
+        if "mpd" not in config:
+            config["mpd"] = {}
+        if args.host:
+            config["mpd"]["host"] = args.host
+        if args.port:
+            config["mpd"]["port"] = str(args.port)
+
     random.seed()
-    lib = MPDProxy()
+    try:
+        lib = MPDProxy()
+    except (OSError, mpd.base.ConnectionError) as e:
+        host = config["mpd"].get("host", "localhost") if "mpd" in config else "localhost"
+        port = config["mpd"].get("port", "6600") if "mpd" in config else "6600"
+        logging.error(f"Could not connect to MPD at {host}:{port}: {e}")
+        logging.error(f"Check the [mpd] host/port/password settings in {args.config} "
+                       "(or pass --host/--port), and make sure MPD is running there.")
+        sys.exit(1)
     blacklist = ArtistBlacklist()
     hist = UnboundedHistory()
     for track in lib.mpd.playlistinfo():

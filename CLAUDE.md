@@ -11,24 +11,30 @@ disabled — see Architecture below). There are no tests and no linter configure
 ## Commands
 
 ```
-uv sync              # install deps into .venv (also builds/installs this package itself)
-uv run mpd-dynamic   # run the script against a live MPD server
+uv sync                       # install deps into .venv (also builds/installs this package itself)
+uv run mpd-dynamic             # run the script against a live MPD server
+uv run mpd-dynamic -h          # see CLI flags (--host, --port, --config)
 uv run python -c "import mpd_dynamic"   # quick syntax/import sanity check
 ```
 
 The script needs a running MPD server and a config file at `~/.config/mpd_dynamicrc` to do anything useful
 (see README.md for the config format: `[spotify]`, `[lastfm]`, `[mpd]`, `[playlist]` sections). Without
 Spotify credentials configured, only the LastFM feed is usable — which matches current behavior since
-Spotify is disabled in `main()` anyway.
+Spotify is disabled in `main()` anyway. `--host`/`--port` override the `[mpd]` config values without
+editing the file; `--config PATH` points at a different config file entirely. A failed MPD connection is
+caught in `main()` and reported with a message pointing at the config path in use, instead of a raw
+traceback.
 
 An artist blacklist can be placed at `~/.config/mpd_dynamic-blacklist.txt` (one artist per line); it's
 re-read on every extend cycle, no restart needed.
 
 ## Architecture
 
-Everything lives in `mpd_dynamic.py`. Config (`configparser`) is read once at module import time into
-module-level globals (`config`, `THRESHOLD`, `EXTEND_LIMIT`, `LOOKUP_WINDOW`) — classes and functions pull
-from these globals directly rather than receiving them as parameters.
+Everything lives in `mpd_dynamic.py`. Config (`configparser`) is read at module import time from the
+default path into module-level globals (`config`, `THRESHOLD`, `EXTEND_LIMIT`, `LOOKUP_WINDOW`) — classes
+and functions pull from these globals directly rather than receiving them as parameters. `main()` may
+reassign these globals (via `global`) if `--config`/`--host`/`--port` are passed, so don't assume they're
+immutable after import.
 
 Key pieces:
 

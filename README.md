@@ -55,6 +55,14 @@ mpd-dynamic
 ```
 Stop with <kbd>Ctrl+c</kbd>
 
+Run `mpd-dynamic -h` for the full list of options. `--host` and `--port` override the
+`[mpd]` settings from the config file without editing it, and `--config` points to an
+alternate config file:
+```
+mpd-dynamic --host 192.168.1.10 --port 6600
+mpd-dynamic --config /path/to/mpd_dynamicrc
+```
+
 ## Acknowledgement
 
 Mainly inspired by https://github.com/bboggess/mpdynamic
