@@ -1,6 +1,6 @@
-# mpd-dynamic - Dynamic playlists for MPD using Spotify and LastFM
+# mpd-dynamic - Dynamic playlists for MPD using Spotify and ListenBrainz
 
-This script will auto-complete your MPD playlist using track recommendations from Spotify and LastFM.
+This script will auto-complete your MPD playlist using track recommendations from ListenBrainz (similar artists, via MusicBrainz ids; free, no API key). The LastFM feed was removed because `artist.getSimilar` now requires a LastFM Pro subscription. Spotify recommendations are currently disabled.
 
 ## Installation
 
@@ -23,10 +23,6 @@ market = FR
 # market is optional, see https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2
 weight = 2
 # at most weight/total_weight of added tracks will come from Spotify
-
-[lastfm]
-weight = 1
-# at most weight/total_weight of added tracks will come from LastFM
 
 [mpd]
 host = localhost

@@ -7,6 +7,7 @@ import random
 import re
 import socket
 import sys
+import time
 
 import requests
 
@@ -19,6 +20,16 @@ import configparser
 cfg_file = os.path.join(user_config_dir(), "mpd_dynamicrc")
 config = configparser.ConfigParser()
 config.read([cfg_file])
+
+# ListenBrainz Labs (free, no API key) provides similar artists keyed by
+# MusicBrainz artist id; MusicBrainz is used to resolve artist names to ids.
+LB_SIMILAR_URL = "https://labs.api.listenbrainz.org/similar-artists/json"
+LB_ALGORITHM = ("session_based_days_9000_session_300_contribution_5_"
+                "threshold_15_limit_50_skip_30")
+MB_SEARCH_URL = "https://musicbrainz.org/ws/2/artist/"
+MB_MIN_SCORE = 90
+HTTP_TIMEOUT = 15
+USER_AGENT = "mpd-dynamic/9999 (https://github.com/lbesnard/mpd-dynamic)"
 
 THRESHOLD = 10
 EXTEND_LIMIT = 3
@@ -48,11 +59,12 @@ class ArtistBlacklist(set):
             pass
 
 class Track(object):
-    def __init__(self, title, artist, album, id=None):
+    def __init__(self, title, artist, album, id=None, artist_mbid=None):
         self.title = title
         self.artist = artist
         self.album = album
         self.id = id
+        self.artist_mbid = artist_mbid
         self.suggested_by = None
 
     def __str__(self):
@@ -69,8 +81,11 @@ class Track(object):
                 track["album"]["name"], track["id"])
     @classmethod
     def from_mpd(celf, track):
+        mbid = track.get("musicbrainz_artistid")
+        if isinstance(mbid, list):  # several artists: take the first
+            mbid = mbid[0] if mbid else None
         return celf(track["title"], track["artist"], track.get("album"),
-                    track["file"])
+                    track["file"], artist_mbid=mbid)
 
 class MPDProxy(object):
     def __init__(self):
@@ -102,7 +117,8 @@ class MPDProxy(object):
         def do(self, *args, **kwargs):
             try:
                 return func(self, *args, **kwargs)
-            except socket.timeout:
+            except (socket.timeout, mpd.base.ConnectionError):
+                logging.warning("MPD connection lost or timed out, reconnecting")
                 self.connect()
                 return func(self, *args, **kwargs)
         return do
@@ -230,26 +246,72 @@ class SpotifyRecommendations(object):
 
         return selected
 
-class LastFMRecommendations(object):
+class ListenBrainzRecommendations(object):
+    """Similar-artist recommendations from ListenBrainz Labs, matched against
+    the local MPD library. Replaces the former LastFM feed (LastFM now
+    requires a Pro subscription for artist.getSimilar)."""
+
     def __init__(self, history, blacklist):
         self.history = history
         self.blacklist = blacklist
-
-        LASTFM_API_KEY = "5a854b839b10f8d46e630e8287c2299b";
         self.session = requests.Session()
-        self.session.params["api_key"] = LASTFM_API_KEY
+        self.session.headers["User-Agent"] = USER_AGENT
+        self._mbid_cache = {}      # artist name -> mbid (or None)
+        self._similar_cache = {}   # mbid -> [artist names]
+        self._last_mb_call = 0.0
+
+    def _artist_mbid(self, track):
+        if track.artist_mbid:
+            return track.artist_mbid
+        if track.artist in self._mbid_cache:
+            return self._mbid_cache[track.artist]
+        # MusicBrainz asks for at most 1 request per second
+        wait = 1.0 - (time.monotonic() - self._last_mb_call)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_mb_call = time.monotonic()
+        name = track.artist.replace("\\", "\\\\").replace('"', '\\"')
+        try:
+            ret = self.session.get(MB_SEARCH_URL, params={
+                "query": f'artist:"{name}"', "fmt": "json", "limit": 1},
+                timeout=HTTP_TIMEOUT)
+            ret.raise_for_status()
+            found = ret.json().get("artists", [])
+        except (requests.RequestException, ValueError) as e:
+            logging.warning(f"MusicBrainz lookup failed for {track.artist}: {e}")
+            return None
+        mbid = None
+        if found and found[0].get("score", 0) >= MB_MIN_SCORE:
+            mbid = found[0]["id"]
+        else:
+            logging.info(f"No MusicBrainz match for artist {track.artist}")
+        self._mbid_cache[track.artist] = mbid
+        return mbid
+
+    def _similar_artists(self, mbid):
+        if mbid in self._similar_cache:
+            return self._similar_cache[mbid]
+        try:
+            ret = self.session.get(LB_SIMILAR_URL, params={
+                "artist_mbids": mbid, "algorithm": LB_ALGORITHM},
+                timeout=HTTP_TIMEOUT)
+            ret.raise_for_status()
+            artists = [d["name"] for d in ret.json()]
+        except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+            logging.warning(f"ListenBrainz similar-artists failed for {mbid}: {e}")
+            return []
+        self._similar_cache[mbid] = artists
+        return artists
 
     def similar(self, tracks, lib, limit=EXTEND_LIMIT):
-        seed_artist = tracks[0].artist
-        ret = self.session.get("https://ws.audioscrobbler.com/2.0", params={
-            "method": "artist.getSimilar",
-            "artist": seed_artist,
-            "format": "json",
-            "limit": 50})
-        ret = ret.json()
-        if "similarartists" not in ret:
+        seed = tracks[0]
+        mbid = self._artist_mbid(seed)
+        if not mbid:
             return []
-        artists = [d["name"] for d in ret["similarartists"]["artist"]]
+        artists = list(self._similar_artists(mbid))
+        if not artists:
+            logging.warning(f"No similar artists found for {seed.artist}")
+            return []
         selected = []
         for _ in range(limit):
             random.shuffle(artists)
@@ -263,11 +325,13 @@ class LastFMRecommendations(object):
                         continue
                     if not self.history.has_track(track):
                         self.history.add_track(track)
-                        track.suggested_by = "LastFM"
+                        track.suggested_by = "ListenBrainz"
                         selected.append(track)
                         if len(selected) == limit:
                             return selected
                         break
+        if not selected:
+            logging.warning(f"No local match for artists similar to {seed.artist}")
         return selected
 
 
@@ -282,7 +346,7 @@ def get_probs():
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         prog="mpd-dynamic",
-        description="Auto-extend an MPD playlist using LastFM recommendations.",
+        description="Auto-extend an MPD playlist using ListenBrainz recommendations.",
         epilog=f"Most settings (MPD host/port/password, Spotify credentials, "
                f"LastFM/Spotify weights, playlist threshold, ...) are read from "
                f"the config file, default: {cfg_file}. See README.md for its format.")
@@ -329,7 +393,7 @@ def main(argv=None):
     for track in lib.mpd.playlistinfo():
         hist.add_track(Track.from_mpd(track))
     #feed1 = SpotifyRecommendations(hist, blacklist)
-    feed2 = LastFMRecommendations(hist, blacklist)
+    feed2 = ListenBrainzRecommendations(hist, blacklist)
     probs = get_probs()
     try:
         while True:

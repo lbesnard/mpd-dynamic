@@ -1,7 +1,7 @@
 [project]
 name = "mpd-dynamic"
 version = "9999"
-description = "Auto-populate MPD playlist using Spotify and LastFM"
+description = "Auto-populate MPD playlist using Spotify and ListenBrainz"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [

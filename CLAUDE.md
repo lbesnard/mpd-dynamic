@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 A single-file Python script (`mpd_dynamic.py`) that watches an MPD (Music Player Daemon) playlist and
-auto-extends it with locally-matched tracks recommended by LastFM (Spotify recommendations are currently
+auto-extends it with locally-matched tracks recommended by ListenBrainz (Spotify recommendations are currently
 disabled — see Architecture below). There are no tests and no linter configured.
 
 ## Commands
@@ -18,8 +18,8 @@ uv run python -c "import mpd_dynamic"   # quick syntax/import sanity check
 ```
 
 The script needs a running MPD server and a config file at `~/.config/mpd_dynamicrc` to do anything useful
-(see README.md for the config format: `[spotify]`, `[lastfm]`, `[mpd]`, `[playlist]` sections). Without
-Spotify credentials configured, only the LastFM feed is usable — which matches current behavior since
+(see README.md for the config format: `[spotify]`, `[mpd]`, `[playlist]` sections). Without
+Spotify credentials configured, only the ListenBrainz feed is usable — which matches current behavior since
 Spotify is disabled in `main()` anyway. `--host`/`--port` override the `[mpd]` config values without
 editing the file; `--config PATH` points at a different config file entirely. A failed MPD connection is
 caught in `main()` and reported with a message pointing at the config path in use, instead of a raw
@@ -50,7 +50,7 @@ Key pieces:
   track; grows for the lifetime of the process (by design — hence the name).
 - **`ArtistBlacklist`** — a `set` of artist names loaded from the blacklist file; `__contains__` is
   overridden so you can do `track in blacklist` directly (it checks `track.artist`).
-- **`SpotifyRecommendations`** / **`LastFMRecommendations`** — both expose `.similar(tracks, lib, limit)`
+- **`SpotifyRecommendations`** / **`ListenBrainzRecommendations`** — both expose `.similar(tracks, lib, limit)`
   and return a list of local `Track`s matched against the MPD library (via `lib.matching_track()` /
   `lib.random_track()`), filtered against history and blacklist. `SpotifyRecommendations` is fully
   implemented but **not instantiated** in `main()` (commented out) because Spotify deprecated the
